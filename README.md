@@ -33,6 +33,13 @@ fishhook 把 `STStorageIsInternalInstall` 固定返回 `true`，让储存空间�
 | `RADAR` | 诊断报告 |
 | `OK` | 好的 |
 | `Cancel` | 取消 |
+| `INTERNAL ONLY` | 仅内部使用 |
+| `Media apps` | 媒体应用 |
+| `Reported : …`（行首标签） | 已上报：… |
+| `Calculated : …`（行首标签） | 已计算：… |
+| `Size:`（括号内标签） | 大小： |
+
+> 详情页内部代号 `D:/S:/E:/P:/FSPRG:` 与系统服务名（Siri、MobileAssets、Spotlight 等）保留原文，不强译。
 
 挂钩对象：`UILabel setText:` / `setAttributedText:`、`UIButton setTitle:forState:`、`UIBarButtonItem setTitle:`、`UIAlertController`（弹出时改写 title/message）。
 

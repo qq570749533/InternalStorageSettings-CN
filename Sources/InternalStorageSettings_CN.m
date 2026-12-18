@@ -4,8 +4,9 @@
 // 并入汉化的单文件实现，包含两块互不冲突的逻辑：
 //  1) 主功能：fishhook 把 STStorageIsInternalInstall 固定返回 true，
 //     让 iPhone 储存空间页显示被隐藏的内部存储/调试详情设置；
-//  2) 界面汉化：在显示层把 RADAR 按钮、诊断反馈确认弹窗的正文/问句/按钮换成中文，
-//     只改显示文案，不动偏好键、字典键、派发选择子与持久化值。
+//  2) 界面汉化：在显示层把 RADAR 按钮、诊断反馈确认弹窗的正文/问句/按钮，
+//     以及内部存储详情页的标题与字段行标签换成中文；只改显示文案，
+//     不动偏好键、字典键、派发选择子与持久化值。
 //
 // 说明: 本文件不链 CydiaSubstrate，hook 走 Objective-C runtime 方法替换。
 
@@ -28,6 +29,8 @@ static NSString *Zh(NSString *s) {
     if (![s isKindOfClass:[NSString class]]) return s;
     if (s.length == 0) return s;
     NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+    // 诊断反馈弹窗 / 按钮
     if ([t hasPrefix:@"This will generate a radar"])
         return @"这将生成一份附带磁盘空间报告的雷达反馈，准备过程最多可能需要 10 分钟。";
     if ([t hasPrefix:@"Would you like to proceed"])
@@ -35,6 +38,21 @@ static NSString *Zh(NSString *s) {
     if ([t isEqualToString:@"RADAR"])  return @"诊断报告";
     if ([t isEqualToString:@"OK"])     return @"好的";
     if ([t isEqualToString:@"Cancel"]) return @"取消";
+
+    // 详情页固定标题
+    if ([t isEqualToString:@"INTERNAL ONLY"]) return @"仅内部使用";
+    if ([t isEqualToString:@"Media apps"])   return @"媒体应用";
+
+    // 详情页字段行：替换英文标签，保留数值与内部代号（D/S/E/P/FSPRG 不译）
+    if ([t hasPrefix:@"Reported"] || [t hasPrefix:@"Calculated"] || [t containsString:@"Size:"]) {
+        NSMutableString *m = [t mutableCopy];
+        [m replaceOccurrencesOfString:@"Reported :"   withString:@"已上报：" options:0 range:NSMakeRange(0, m.length)];
+        [m replaceOccurrencesOfString:@"Reported:"    withString:@"已上报：" options:0 range:NSMakeRange(0, m.length)];
+        [m replaceOccurrencesOfString:@"Calculated :"  withString:@"已计算：" options:0 range:NSMakeRange(0, m.length)];
+        [m replaceOccurrencesOfString:@"Calculated:"  withString:@"已计算：" options:0 range:NSMakeRange(0, m.length)];
+        [m replaceOccurrencesOfString:@"Size:"         withString:@"大小：" options:0 range:NSMakeRange(0, m.length)];
+        return m;
+    }
     return s;
 }
 
