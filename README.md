@@ -23,7 +23,9 @@ InternalStorageSettings-CN/
 ### 1. 主功能：启用隐藏存储设置
 fishhook 把 `STStorageIsInternalInstall` 固定返回 `true`，让储存空间页显示被隐藏的内部存储 / 调试详情设置。该部分沿用上游逻辑，未改行为。
 
-### 2. 界面汉化：显示层替换
+### 2. 界面汉化：定向显示层替换
+**定向范围**：文本改写只在 `STStorage*` 存储调试页归属内生效（沿响应链判定最近控制器，前缀 `STStorage`）；弹窗只对命中 radar / disk space / proceed / report attached 关键词的诊断弹窗改写。设置内其它面板、其它插件界面原样放行，不经过映射。`OK` / `Cancel` 仅在该 radar 弹窗的动作按钮内替换。
+
 在显示层把以下文案换成中文，只改显示标题，不动偏好键、字典键、派发选择子和持久化值：
 
 | 英文原文（匹配方式） | 中文 |
