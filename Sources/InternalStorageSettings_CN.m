@@ -56,6 +56,21 @@ static NSString *Zh(NSString *s) {
     return s;
 }
 
+// 弹窗正文常含空行分隔的多段（说明段 + 问句段）。逐段/逐行翻译，
+// 保留原有换行与空行结构，避免整段前缀替换吞掉后面的问句段。
+static NSString *TranslateMultiline(NSString *msg) {
+    if (![msg isKindOfClass:[NSString class]] || msg.length == 0) return msg;
+    NSArray<NSString *> *blocks = [msg componentsSeparatedByString:@"\n\n"];
+    NSMutableArray<NSString *> *outBlocks = [NSMutableArray array];
+    for (NSString *block in blocks) {
+        NSArray<NSString *> *lines = [block componentsSeparatedByString:@"\n"];
+        NSMutableArray<NSString *> *cnLines = [NSMutableArray array];
+        for (NSString *line in lines) [cnLines addObject:Zh(line)];
+        [outBlocks addObject:[cnLines componentsJoinedByString:@"\n"]];
+    }
+    return [outBlocks componentsJoinedByString:@"\n\n"];
+}
+
 static void TranslateAlert(id alert) {
     @try {
         Class alertCls = NSClassFromString(@"UIAlertController");
@@ -63,7 +78,7 @@ static void TranslateAlert(id alert) {
         NSString *title = [alert valueForKey:@"title"];
         NSString *msg   = [alert valueForKey:@"message"];
         NSString *nt = Zh(title);
-        NSString *nm = Zh(msg);
+        NSString *nm = TranslateMultiline(msg);
         if (title && nt && ![nt isEqualToString:title]) [alert setValue:nt forKey:@"title"];
         if (msg   && nm && ![nm isEqualToString:msg])   [alert setValue:nm   forKey:@"message"];
     } @catch (NSException *e) {}
