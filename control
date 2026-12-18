@@ -7,4 +7,3 @@ Maintainer: 一个人的冬季
 Architecture: iphoneos-arm64e
 Version: 1.1.5
 Depends: mobilesubstrate (>= 0.9.5000)
-Installed-Size: 92
