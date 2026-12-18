@@ -1,0 +1,10 @@
+Package: com.nathan.internalstoragesettings
+Name: 内部存储设置
+Description: 调整以启用隐藏存储设置，并汉化 iPhone 储存空间页 RADAR 按钮与诊断反馈确认弹窗
+Section: Tweaks
+Author: 一个人的冬季
+Maintainer: 一个人的冬季
+Architecture: iphoneos-arm64e
+Version: 1.1.5
+Depends: mobilesubstrate (>= 0.9.5000)
+Installed-Size: 92
