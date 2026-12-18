@@ -24,7 +24,7 @@ InternalStorageSettings-CN/
 fishhook 把 `STStorageIsInternalInstall` 固定返回 `true`，让储存空间页显示被隐藏的内部存储 / 调试详情设置。该部分沿用上游逻辑，未改行为。
 
 ### 2. 界面汉化：定向显示层替换
-**定向范围**：文本改写只在 `STStorage*` 存储调试页归属内生效（沿响应链判定最近控制器，前缀 `STStorage`）；弹窗只对命中 radar / disk space / proceed / report attached 关键词的诊断弹窗改写。设置内其它面板、其它插件界面原样放行，不经过映射。`OK` / `Cancel` 仅在该 radar 弹窗的动作按钮内替换。
+**定向范围**：白名单仅 `STStorageController` / `STStorageOtherDetailController` / `STStorageSystemDetailController` 三类。判定两层兜底——先沿响应链 + 父控制器链向上匹配白名单；取不到时收集当前窗口整棵 VC 树（presented / 子 VC / 导航栈顶）回退判定。设置内其它面板、其它插件界面原样放行，不经过映射。弹窗只在由白名单页弹出时改写标题/正文/动作按钮；`OK` / `Cancel` 仅在该弹窗动作按钮内替换。明细行异步填充，由 `viewDidAppear` 延迟多次扫描与启动后几次全树兜底扫描回写，避免漏译。
 
 在显示层把以下文案换成中文，只改显示标题，不动偏好键、字典键、派发选择子和持久化值：
 
@@ -37,11 +37,13 @@ fishhook 把 `STStorageIsInternalInstall` 固定返回 `true`，让储存空间�
 | `Cancel` | 取消 |
 | `INTERNAL ONLY` | 仅内部使用 |
 | `Media apps` | 媒体应用 |
+| `The manual sizing of the apps and media…`（前缀） | 手动估算应用与媒体占用空间可能需要几分钟，具体取决于待评估的数据量。 |
 | `Reported : …`（行首标签） | 已上报：… |
 | `Calculated : …`（行首标签） | 已计算：… |
 | `Size:`（括号内标签） | 大小： |
+| `Spotlight`（前缀） | 聚焦搜索 |
 
-> 详情页内部代号 `D:/S:/E:/P:/FSPRG:` 与系统服务名（Siri、MobileAssets、Spotlight 等）保留原文，不强译。
+> 详情页内部代号 `D:/S:/E:/P:/FSPRG:` 与系统服务名（Siri、MobileAssets 等）、厂商署名与路径保留原文，不强译。
 
 挂钩对象：`UILabel setText:` / `setAttributedText:`、`UIButton setTitle:forState:`、`UIBarButtonItem setTitle:`、`UIAlertController`（弹出时改写 title/message）。
 
