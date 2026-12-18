@@ -1,14 +1,13 @@
 // InternalStorageSettings_CN
 // 目标进程: com.apple.Preferences
 //
-// 并入汉化的单文件实现，包含两块互不冲突的逻辑：
+// 单文件实现，两块互不冲突的逻辑：
 //  1) 主功能：fishhook 把 STStorageIsInternalInstall 固定返回 true，
-//     让 iPhone 储存空间页显示被隐藏的内部存储 / 调试详情设置；
+//     显示被隐藏的内部存储 / 调试详情设置；
 //  2) 定向汉化：仅在 STStorage* 存储调试页层级内替换 RADAR 按钮、诊断弹窗、
-//     详情页标题与字段行标签；其它设置面板、其它插件界面原样放行。
-//     含视图树延迟扫描与全树兜底回写，覆盖异步填充的明细行。
+//     详情页标题与字段行；其它设置面板、其它插件界面原样放行。
 //
-// 说明: 本文件不链 CydiaSubstrate，hook 走 Objective-C runtime 方法替换。
+// 不链 CydiaSubstrate，hook 走 Objective-C runtime 方法替换。
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -21,7 +20,7 @@ static BOOL hooked_STStorageIsInternalInstall(void) {
     return true;
 }
 
-#pragma mark - 定向白名单：仅储存空间主页及其明细页
+#pragma mark - 定向白名单
 
 static NSArray<NSString *> *TargetClassNames(void) {
     static NSArray *names;
@@ -44,11 +43,28 @@ static NSString *Trimmed(NSString *s) {
     return [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }
 
+static NSDictionary<NSString *, NSString *> *ZhMap(void) {
+    static NSDictionary *map;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        map = @{
+            @"RADAR":         @"诊断报告",
+            @"INTERNAL ONLY": @"仅内部使用",
+            @"OK":            @"好的",
+            @"Cancel":        @"取消",
+            @"Reported":      @"已上报",
+            @"Calculated":    @"已计算",
+            @"Media apps":    @"媒体应用",
+        };
+    });
+    return map;
+}
+
 static NSString *ZhTarget(NSString *s) {
     if (![s isKindOfClass:[NSString class]] || s.length == 0) return s;
     NSString *t = Trimmed(s);
 
-    // 诊断反馈弹窗：正文与问句可能在同一条 message 串内，组合时两段都译，避免问句被丢弃。
+    // 诊断弹窗：正文与问句可能在同一条 message 串内，组合时两段都译，避免问句被丢弃。
     BOOL hasBody = [t hasPrefix:@"This will generate a radar"];
     BOOL hasAsk  = [t containsString:@"Would you like to proceed"];
     if (hasBody && hasAsk)
@@ -62,19 +78,9 @@ static NSString *ZhTarget(NSString *s) {
     if ([t hasPrefix:@"The manual sizing of the apps and media"])
         return @"手动估算应用与媒体占用空间可能需要几分钟，具体取决于待评估的数据量。";
 
-    // 服务名 / 固定标题 / 按钮
     if ([t hasPrefix:@"Spotlight"]) return @"聚焦搜索";
 
-    NSDictionary *map = @{
-        @"RADAR":         @"诊断报告",
-        @"INTERNAL ONLY": @"仅内部使用",
-        @"OK":            @"好的",
-        @"Cancel":        @"取消",
-        @"Reported":      @"已上报",
-        @"Calculated":    @"已计算",
-        @"Media apps":    @"媒体应用",
-    };
-    NSString *hit = map[t];
+    NSString *hit = ZhMap()[t];
     if (hit) return hit;
 
     // 明细整行：行内替换标签词，保留数值与内部代号（D/S/E/P/FSPRG 不译）
@@ -118,7 +124,7 @@ static UIViewController *OwningVC(id view) {
     return nil;
 }
 
-// 收集窗口层级内全部控制器（含 presented、子控制器、导航栈顶）
+// 收集窗口层级内全部控制器（presented / 子控制器 / 导航栈顶）
 static void CollectVCs(id vc, NSMutableSet *out) {
     if (!vc) return;
     @try {
@@ -139,7 +145,7 @@ static void CollectVCs(id vc, NSMutableSet *out) {
     } @catch (NSException *e) {}
 }
 
-// 当前窗口是否存在白名单控制器（setter 瞬间视图树未接好时的回退判定依据）
+// 当前窗口是否存在白名单控制器（setter 瞬间视图树未接好时的回退判定）
 static BOOL TargetVisibleNow(void) {
     @try {
         UIApplication *app = [UIApplication sharedApplication];
@@ -161,14 +167,15 @@ static BOOL OnTarget(id view) {
     return TargetVisibleNow();
 }
 
-// 定向选表：仅白名单调试页层级内替换，非目标页原样返回。
 static NSString *ZhForView(id view, NSString *s) {
     return OnTarget(view) ? ZhTarget(s) : s;
 }
 
 #pragma mark - 视图树兜底扫描
 
-static void WalkViewsZh(UIView *view) {
+static void WalkViewsZh(UIView *view, NSMutableSet *visited) {
+    if (!view || [visited containsObject:view]) return;
+    [visited addObject:view];
     @try {
         Class labCls = objc_getClass("UILabel");
         Class btnCls = objc_getClass("UIButton");
@@ -186,21 +193,27 @@ static void WalkViewsZh(UIView *view) {
                     if (o.length && ![n isEqualToString:o]) [b setTitle:n forState:UIControlStateNormal];
                 }
             } @catch (NSException *e) {}
-            WalkViewsZh(sv);
+            WalkViewsZh(sv, visited);
         }
     } @catch (NSException *e) {}
+}
+
+static void WalkViewTree(UIView *root) {
+    if (!root) return;
+    WalkViewsZh(root, [NSMutableSet set]);
 }
 
 // 白名单控制器出现后，多次扫描其视图树，覆盖异步填充的明细行
 static void RescanTargetVC(UIViewController *vc) {
     @try {
         if (!vc || !ClassInTarget(NSStringFromClass([vc class]))) return;
+        __weak UIViewController *weakVC = vc;
         static const double delays[4] = {0.15, 0.6, 1.5, 3.0};
         for (int i = 0; i < 4; i++) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delays[i] * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                @try { if ([vc respondsToSelector:@selector(view)]) WalkViewsZh(vc.view); }
-                @catch (NSException *e) {}
+                UIViewController *strongVC = weakVC;
+                if (strongVC && [strongVC respondsToSelector:@selector(view)]) WalkViewTree(strongVC.view);
             });
         }
     } @catch (NSException *e) {}
@@ -214,14 +227,14 @@ static void ScheduledRescan(void) {
         for (UIWindow *w in app.windows) {
             UIViewController *vc = w.rootViewController;
             while (vc && vc.presentedViewController) vc = vc.presentedViewController;
-            if (vc && [vc respondsToSelector:@selector(view)]) WalkViewsZh(vc.view);
+            if (vc && [vc respondsToSelector:@selector(view)]) WalkViewTree(vc.view);
         }
     } @catch (NSException *e) {}
 }
 
 #pragma mark - 弹窗定向翻译
 
-// 弹窗仅在由白名单调试页弹出时才翻译其标题/正文/动作按钮
+// 弹窗仅在由白名单调试页弹出时才翻译标题/正文/动作按钮
 static void TranslateAlert(UIViewController *presentingVC, id alert) {
     @try {
         Class alertCls = NSClassFromString(@"UIAlertController");
@@ -243,7 +256,7 @@ static void TranslateAlert(UIViewController *presentingVC, id alert) {
     } @catch (NSException *e) {}
 }
 
-#pragma mark - 入口
+#pragma mark - 钩子安装
 
 static void InstallUIHooks(void) {
     @try {
@@ -313,19 +326,18 @@ static void InstallUIHooks(void) {
 
 __attribute__((constructor))
 static void InternalStorageSettings_CNInit(void) {
-    // 1) 本体：重绑定内部安装标志函数（orig 槽位仅供 fishhook 回填，本插件不回调）
+    // 本体：重绑定内部安装标志函数（orig 槽位仅供 fishhook 回填，本插件不回调）
     static BOOL (*orig_STStorageIsInternalInstall)(void);
     struct rebinding rebindings[1] = {
         {"STStorageIsInternalInstall", hooked_STStorageIsInternalInstall, (void *)&orig_STStorageIsInternalInstall}
     };
     rebind_symbols(rebindings, 1);
 
-    // 2) 汉化：延迟到主队列安装 UI 钩子，避免加载阶段类未就绪
+    // 汉化：延迟到主队列安装 UI 钩子，避免加载阶段类未就绪
     @try {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             InstallUIHooks();
-            // 短时段内几次兜底全树扫描，一次性 dispatch，非常驻定时器
             static const double delays[4] = {0.5, 1.0, 1.8, 2.8};
             for (int i = 0; i < 4; i++) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delays[i] * NSEC_PER_SEC)),
