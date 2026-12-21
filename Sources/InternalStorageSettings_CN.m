@@ -111,13 +111,26 @@ static BOOL IsTargetVCChain(UIViewController *vc) {
     return NO;
 }
 
+// 常用类引用只取一次，避免递归 / 高频回调里反复 objc_getClass。
+static Class gVCCls = Nil;
+static Class gLabelCls = Nil;
+static Class gButtonCls = Nil;
+static void EnsureClasses(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        gVCCls = objc_getClass("UIViewController");
+        gLabelCls = objc_getClass("UILabel");
+        gButtonCls = objc_getClass("UIButton");
+    });
+}
+
 // 沿 responder 链找所属控制器
 static UIViewController *OwningVC(id view) {
     @try {
-        Class vcCls = objc_getClass("UIViewController");
+        EnsureClasses();
         id r = view;
         while (r) {
-            if (vcCls && [r isKindOfClass:vcCls]) return (UIViewController *)r;
+            if (gVCCls && [r isKindOfClass:gVCCls]) return (UIViewController *)r;
             r = [r nextResponder];
         }
     } @catch (NSException *e) {}
@@ -128,8 +141,8 @@ static UIViewController *OwningVC(id view) {
 static void CollectVCs(id vc, NSMutableSet *out) {
     if (!vc) return;
     @try {
-        Class vcCls = objc_getClass("UIViewController");
-        if (!(vcCls && [vc isKindOfClass:vcCls])) return;
+        EnsureClasses();
+        if (!(gVCCls && [vc isKindOfClass:gVCCls])) return;
         if ([out containsObject:vc]) return;
         [out addObject:vc];
         if ([vc respondsToSelector:@selector(presentedViewController)] && [vc presentedViewController])
@@ -162,9 +175,21 @@ static BOOL TargetVisibleNow(void) {
 }
 
 // 判定视图是否属于白名单调试页层级：先沿 responder 链；取不到时回退可见导航栈。
-static BOOL OnTarget(id view) {
+static BOOL OnTargetUncached(id view) {
     if (IsTargetVCChain(OwningVC(view))) return YES;
     return TargetVisibleNow();
+}
+
+// setText: 是最热写入路径，判定结果短时缓存 0.15s：页面切换感知延迟可忽略，
+// 滚动过程中成千上万次 setter 只付出一次遍历的代价。
+static BOOL gOnTargetCached = NO;
+static CFAbsoluteTime gOnTargetAt = 0;
+static BOOL OnTarget(id view) {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - gOnTargetAt < 0.15) return gOnTargetCached;
+    gOnTargetCached = OnTargetUncached(view);
+    gOnTargetAt = now;
+    return gOnTargetCached;
 }
 
 static NSString *ZhForView(id view, NSString *s) {
@@ -177,16 +202,15 @@ static void WalkViewsZh(UIView *view, NSMutableSet *visited) {
     if (!view || [visited containsObject:view]) return;
     [visited addObject:view];
     @try {
-        Class labCls = objc_getClass("UILabel");
-        Class btnCls = objc_getClass("UIButton");
+        EnsureClasses();
         for (UIView *sv in view.subviews) {
             @try {
-                if (labCls && [sv isKindOfClass:labCls]) {
+                if (gLabelCls && [sv isKindOfClass:gLabelCls]) {
                     UILabel *lb = (UILabel *)sv;
                     NSString *o = lb.text;
                     NSString *n = ZhTarget(o);
                     if (o.length && ![n isEqualToString:o]) lb.text = n;
-                } else if (btnCls && [sv isKindOfClass:btnCls]) {
+                } else if (gButtonCls && [sv isKindOfClass:gButtonCls]) {
                     UIButton *b = (UIButton *)sv;
                     NSString *o = [b titleForState:UIControlStateNormal];
                     NSString *n = ZhTarget(o);
