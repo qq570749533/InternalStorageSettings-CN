@@ -37,6 +37,17 @@ static BOOL ClassInTarget(NSString *cls) {
     return [TargetClassNames() containsObject:cls];
 }
 
+// 目标调试页所在 bundle 是否已加载（任一目标类注册即视为加载）。
+// 未加载时 setter 与扫描闸门直通，跳过全窗口 VC 树收集；类注册后进程内不反注册，YES 永久缓存。
+static BOOL ISTargetLoaded(void) {
+    static BOOL loaded = NO;
+    if (loaded) return YES;
+    for (NSString *n in TargetClassNames()) {
+        if (objc_getClass([n UTF8String]) != nil) { loaded = YES; return YES; }
+    }
+    return NO;
+}
+
 #pragma mark - 汉化映射
 
 static NSString *Trimmed(NSString *s) {
@@ -160,6 +171,7 @@ static void CollectVCs(id vc, NSMutableSet *out) {
 
 // 当前窗口是否存在白名单控制器（setter 瞬间视图树未接好时的回退判定）
 static BOOL TargetVisibleNow(void) {
+    if (!ISTargetLoaded()) return NO;
     @try {
         UIApplication *app = [UIApplication sharedApplication];
         UIWindow *w = nil;
@@ -176,6 +188,7 @@ static BOOL TargetVisibleNow(void) {
 
 // 判定视图是否属于白名单调试页层级：先沿 responder 链；取不到时回退可见导航栈。
 static BOOL OnTargetUncached(id view) {
+    if (!ISTargetLoaded()) return NO;
     if (IsTargetVCChain(OwningVC(view))) return YES;
     return TargetVisibleNow();
 }
