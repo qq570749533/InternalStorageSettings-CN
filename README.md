@@ -1,7 +1,7 @@
 # InternalStorageSettings-CN
 
 InternalStorageSettings 的并入汉化版源码工程。目标进程：`com.apple.Preferences`（设置 → iPhone 储存空间）。
-本包版本：1.1.6；基线上游版本：1.1.5，作者署名：一个人的冬季。
+本包版本：1.1.7；基线上游版本：1.1.5，作者署名：一个人的冬季。
 
 ## 目录结构
 
@@ -45,7 +45,7 @@ fishhook 把 `STStorageIsInternalInstall` 固定返回 `true`，让储存空间�
 
 > 详情页内部代号 `D:/S:/E:/P:/FSPRG:` 与系统服务名（Siri、MobileAssets 等）、厂商署名与路径保留原文，不强译。
 
-挂钩对象：`UILabel setText:` / `setAttributedText:`、`UIButton setTitle:forState:`、`UIBarButtonItem setTitle:`、`UIAlertController`（弹出时改写 title/message）。
+挂钩对象：`UILabel setText:` / `setAttributedText:`、`UIButton setTitle:forState:`、`UIBarButtonItem setTitle:`、`UIAlertController`（弹出时改写 title/message）。`setAttributedText:` 先检测 `NSTextAttachment`，带附件的属性串整串跳过、原样转发，避免替换正文把图标/徽标抹掉导致该行空白。
 
 ## 构建
 

@@ -209,6 +209,19 @@ static NSString *ZhForView(id view, NSString *s) {
     return OnTarget(view) ? ZhTarget(s) : s;
 }
 
+// 属性串里带附件（图标/徽标/缩略图）时整串不碰：替换正文会把附件一起抹掉，表现就是该行空白。
+static BOOL HasAttachment(NSAttributedString *t) {
+    if (![t isKindOfClass:[NSAttributedString class]] || t.length == 0) return NO;
+    __block BOOL found = NO;
+    [t enumerateAttribute:NSAttachmentAttributeName
+                  inRange:NSMakeRange(0, t.length)
+                  options:0
+               usingBlock:^(id value, NSRange range, BOOL *stop) {
+        if (value) { found = YES; *stop = YES; }
+    }];
+    return found;
+}
+
 #pragma mark - 视图树兜底扫描
 
 static void WalkViewsZh(UIView *view, NSMutableSet *visited) {
@@ -309,6 +322,11 @@ static void InstallUIHooks(void) {
         if (m2) {
             IMP orig = method_getImplementation(m2);
             method_setImplementation(m2, imp_implementationWithBlock(^(id self, NSAttributedString *a) {
+                // 带附件的属性串整串跳过，避免替换正文把图标/徽标抹掉导致该行空白。
+                if (HasAttachment(a)) {
+                    ((void(*)(id, SEL, id))orig)(self, @selector(setAttributedText:), a);
+                    return;
+                }
                 if (a) {
                     NSString *o = [a string];
                     NSString *n = ZhForView(self, o ?: @"");
