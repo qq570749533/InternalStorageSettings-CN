@@ -1,7 +1,7 @@
 # InternalStorageSettings-CN
 
 InternalStorageSettings 的并入汉化版源码工程。目标进程：`com.apple.Preferences`（设置 → iPhone 储存空间）。
-基线上游版本：1.1.5，作者署名：一个人的冬季。
+本包版本：1.1.6；基线上游版本：1.1.5，作者署名：一个人的冬季。
 
 ## 目录结构
 
