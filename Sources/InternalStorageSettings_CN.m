@@ -73,29 +73,46 @@ static NSDictionary<NSString *, NSString *> *ZhMap(void) {
 
 static NSString *ZhTarget(NSString *s) {
     if (![s isKindOfClass:[NSString class]] || s.length == 0) return s;
-    NSString *t = Trimmed(s);
 
-    // 诊断弹窗：正文与问句可能在同一条 message 串内，组合时两段都译，避免问句被丢弃。
-    BOOL hasBody = [t hasPrefix:@"This will generate a radar"];
-    BOOL hasAsk  = [t containsString:@"Would you like to proceed"];
-    if (hasBody && hasAsk)
-        return @"这将生成一份附带磁盘空间报告的雷达反馈，准备过程最多可能需要 10 分钟。\n\n是否继续？";
-    if (hasBody)
-        return @"这将生成一份附带磁盘空间报告的雷达反馈，准备过程最多可能需要 10 分钟。";
-    if (hasAsk)
-        return @"是否继续？";
-
-    // 详情页顶部估算提示语
-    if ([t hasPrefix:@"The manual sizing of the apps and media"])
-        return @"手动估算应用与媒体占用空间可能需要几分钟，具体取决于待评估的数据量。";
-
-    if ([t hasPrefix:@"Spotlight"]) return @"聚焦搜索";
-
-    NSString *hit = ZhMap()[t];
+    // 精确字典直查前置（词表最长键 "INTERNAL ONLY" 13 字符）；
+    // 只有首尾确有空白时才分配裁剪串。
+    NSString *hit = ZhMap()[s];
     if (hit) return hit;
+    NSString *t = s;
+    static NSCharacterSet *wsSet;
+    if (!wsSet) wsSet = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    if ([wsSet characterIsMember:[s characterAtIndex:0]] ||
+        [wsSet characterIsMember:[s characterAtIndex:s.length - 1]]) {
+        t = Trimmed(s);
+        hit = ZhMap()[t];
+        if (hit) return hit;
+    }
 
-    // 明细整行：行内替换标签词，保留数值与内部代号（D/S/E/P/FSPRG 不译）
-    if ([s containsString:@"Reported"] || [s containsString:@"Calculated"] || [s containsString:@"Size:"]) {
+    // 长句/前缀判定按首字母 + 长度快筛：短标签（绝大多数 setter）到此直接落到
+    // 明细行检查，不再逐条 trim + 多次前缀/contains 扫描。
+    unichar c0 = t.length ? [t characterAtIndex:0] : 0;
+    if (c0 == 'T' && t.length >= 26) {
+        // 诊断弹窗：正文与问句可能在同一条 message 串内，组合时两段都译，避免问句被丢弃。
+        BOOL hasBody = [t hasPrefix:@"This will generate a radar"];
+        BOOL hasAsk  = hasBody && [t containsString:@"Would you like to proceed"];
+        if (hasBody && hasAsk)
+            return @"这将生成一份附带磁盘空间报告的雷达反馈，准备过程最多可能需要 10 分钟。\n\n是否继续？";
+        if (hasBody)
+            return @"这将生成一份附带磁盘空间报告的雷达反馈，准备过程最多可能需要 10 分钟。";
+        // 详情页顶部估算提示语
+        if ([t hasPrefix:@"The manual sizing of the apps and media"])
+            return @"手动估算应用与媒体占用空间可能需要几分钟，具体取决于待评估的数据量。";
+    }
+    if (t.length >= 25 && [t containsString:@"Would you like to proceed"]) {
+        // 问句可能嵌在正文之后（非句首），长串才做这次 contains 扫描。
+        return @"是否继续？";
+    }
+    if (c0 == 'S' && [t hasPrefix:@"Spotlight"]) return @"聚焦搜索";
+
+    // 明细整行：行内替换标签词，保留数值与内部代号（D/S/E/P/FSPRG 不译）。
+    // 最短触发词 "Size:" 5 字符，更短的串直接放行。
+    if (s.length >= 5 &&
+        ([s containsString:@"Reported"] || [s containsString:@"Calculated"] || [s containsString:@"Size:"])) {
         NSMutableString *m = [s mutableCopy];
         [m replaceOccurrencesOfString:@"Reported"    withString:@"已上报" options:0 range:NSMakeRange(0, m.length)];
         [m replaceOccurrencesOfString:@"Calculated" withString:@"已计算" options:0 range:NSMakeRange(0, m.length)];
@@ -206,7 +223,10 @@ static BOOL OnTarget(id view) {
 }
 
 static NSString *ZhForView(id view, NSString *s) {
-    return OnTarget(view) ? ZhTarget(s) : s;
+    // 文本命中前置：未命中（绝大多数 setter）零 responder/VC 树遍历。
+    NSString *zh = ZhTarget(s);
+    if (zh == s || [zh isEqualToString:s]) return s;
+    return OnTarget(view) ? zh : s;
 }
 
 // 属性串里带附件（图标/徽标/缩略图）时整串不碰：替换正文会把附件一起抹掉，表现就是该行空白。
