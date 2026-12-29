@@ -71,23 +71,9 @@ static NSDictionary<NSString *, NSString *> *ZhMap(void) {
     return map;
 }
 
-static BOOL ContainsDigit(NSString *s) {
-    return [s rangeOfCharacterFromSet:[NSCharacterSet decimalDigitCharacterSet]].location != NSNotFound;
-}
-
 static NSString *ZhTarget(NSString *s) {
-    if (![s isKindOfClass:[NSString class]] || s.length == 0 || s.length > 512) return s;
-
-    // 精确字典前置：OK/Cancel/RADAR 等高频短串零扫描命中，未命中短串直接放行
-    NSString *hit = ZhMap()[s];
-    if (hit) return hit;
-    if (s.length < 9) return s;
-
+    if (![s isKindOfClass:[NSString class]] || s.length == 0) return s;
     NSString *t = Trimmed(s);
-    if (t != s) {
-        hit = ZhMap()[t];
-        if (hit) return hit;
-    }
 
     // 诊断弹窗：正文与问句可能在同一条 message 串内，组合时两段都译，避免问句被丢弃。
     BOOL hasBody = [t hasPrefix:@"This will generate a radar"];
@@ -99,17 +85,14 @@ static NSString *ZhTarget(NSString *s) {
     if (hasAsk)
         return @"是否继续？";
 
-    // 详情页顶部估算提示语：含数值时只换前缀保留后缀，不整串吞掉
-    if ([t hasPrefix:@"The manual sizing of the apps and media"]) {
-        if (!ContainsDigit(t))
-            return @"手动估算应用与媒体占用空间可能需要几分钟，具体取决于待评估的数据量。";
-        return [@"手动估算应用与媒体占用" stringByAppendingString:
-                [t substringFromIndex:@"The manual sizing of the apps and media".length]];
-    }
+    // 详情页顶部估算提示语
+    if ([t hasPrefix:@"The manual sizing of the apps and media"])
+        return @"手动估算应用与媒体占用空间可能需要几分钟，具体取决于待评估的数据量。";
 
-    // Spotlight 前缀替换保留后缀（容量/状态等不再被截断）
-    if ([t hasPrefix:@"Spotlight"])
-        return [@"聚焦搜索" stringByAppendingString:[t substringFromIndex:@"Spotlight".length]];
+    if ([t hasPrefix:@"Spotlight"]) return @"聚焦搜索";
+
+    NSString *hit = ZhMap()[t];
+    if (hit) return hit;
 
     // 明细整行：行内替换标签词，保留数值与内部代号（D/S/E/P/FSPRG 不译）
     if ([s containsString:@"Reported"] || [s containsString:@"Calculated"] || [s containsString:@"Size:"]) {
@@ -165,57 +148,65 @@ static UIViewController *OwningVC(id view) {
     return nil;
 }
 
-// 当前真正可见的控制器：只沿 presented / visible / selected 下钻，不收集导航全栈，
-// 白名单页压在栈底时其他页的 OK/Cancel 不再被误译。
-static UIViewController *ISVisibleViewController(UIViewController *vc) {
+// 收集窗口层级内全部控制器（presented / 子控制器 / 导航栈顶）
+static void CollectVCs(id vc, NSMutableSet *out) {
+    if (!vc) return;
     @try {
-        for (int depth = 0; vc && depth < 16; depth++) {
-            if (vc.presentedViewController) { vc = vc.presentedViewController; continue; }
-            UIViewController *next = nil;
-            if ([vc respondsToSelector:@selector(visibleViewController)])
-                next = [(UINavigationController *)vc visibleViewController];
-            if (!next && [vc respondsToSelector:@selector(selectedViewController)])
-                next = [(UITabBarController *)vc selectedViewController];
-            if (!next || next == vc) break;
-            vc = next;
-        }
+        EnsureClasses();
+        if (!(gVCCls && [vc isKindOfClass:gVCCls])) return;
+        if ([out containsObject:vc]) return;
+        [out addObject:vc];
+        if ([vc respondsToSelector:@selector(presentedViewController)] && [vc presentedViewController])
+            CollectVCs([vc presentedViewController], out);
+        if ([vc respondsToSelector:@selector(childViewControllers)])
+            for (id c in [vc childViewControllers]) CollectVCs(c, out);
+        if ([vc respondsToSelector:@selector(viewControllers)])
+            for (id c in [vc viewControllers]) CollectVCs(c, out);
+        if ([vc respondsToSelector:@selector(topViewController)])
+            CollectVCs([vc topViewController], out);
+        if ([vc respondsToSelector:@selector(visibleViewController)])
+            CollectVCs([vc visibleViewController], out);
     } @catch (NSException *e) {}
-    return vc;
 }
 
-static UIViewController *ISKeyWindowVisibleVC(void) {
+// 当前窗口是否存在白名单控制器（setter 瞬间视图树未接好时的回退判定）
+static BOOL TargetVisibleNow(void) {
+    if (!ISTargetLoaded()) return NO;
     @try {
         UIApplication *app = [UIApplication sharedApplication];
         UIWindow *w = nil;
         for (UIWindow *cw in app.windows) { if (cw.isKeyWindow) { w = cw; break; } }
         if (!w) w = app.keyWindow;
-        return w ? ISVisibleViewController(w.rootViewController) : nil;
+        if (!w) return NO;
+        NSMutableSet *set = [NSMutableSet set];
+        CollectVCs(w.rootViewController, set);
+        for (UIViewController *vc in set)
+            if (ClassInTarget(NSStringFromClass([vc class]))) return YES;
     } @catch (NSException *e) {}
-    return nil;
+    return NO;
 }
 
-// 白名单页是否为当前可见页（0.15s 缓存只缓存这一全局结论，不套用到每个 view）
-static BOOL TargetVisibleNow(void) {
+// 判定视图是否属于白名单调试页层级：先沿 responder 链；取不到时回退可见导航栈。
+static BOOL OnTargetUncached(id view) {
     if (!ISTargetLoaded()) return NO;
-    static BOOL cached = NO;
-    static CFAbsoluteTime cachedAt = 0;
-    static BOOL refreshing = NO;
-    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (now - cachedAt < 0.15) return cached;
-    if (refreshing) return cached;
-    refreshing = YES;
-    cached = IsTargetVCChain(ISKeyWindowVisibleVC());
-    cachedAt = CFAbsoluteTimeGetCurrent();
-    refreshing = NO;
-    return cached;
+    if (IsTargetVCChain(OwningVC(view))) return YES;
+    return TargetVisibleNow();
 }
 
-// 文本命中前置：未命中零 VC 遍历放行；命中才判页面（owning 链优先，可见页兜底）
+// setText: 是最热写入路径，判定结果短时缓存 0.15s：页面切换感知延迟可忽略，
+// 滚动过程中成千上万次 setter 只付出一次遍历的代价。
+static BOOL gOnTargetCached = NO;
+static CFAbsoluteTime gOnTargetAt = 0;
+static BOOL OnTarget(id view) {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - gOnTargetAt < 0.15) return gOnTargetCached;
+    gOnTargetCached = OnTargetUncached(view);
+    gOnTargetAt = now;
+    return gOnTargetCached;
+}
+
 static NSString *ZhForView(id view, NSString *s) {
-    NSString *localized = ZhTarget(s);
-    if (localized == s || [localized isEqualToString:s]) return s;
-    if (!ISTargetLoaded() || ![NSThread isMainThread]) return s;
-    return (IsTargetVCChain(OwningVC(view)) || TargetVisibleNow()) ? localized : s;
+    return OnTarget(view) ? ZhTarget(s) : s;
 }
 
 // 属性串里带附件（图标/徽标/缩略图）时整串不碰：替换正文会把附件一起抹掉，表现就是该行空白。
@@ -282,8 +273,12 @@ static void RescanTargetVC(UIViewController *vc) {
 static void ScheduledRescan(void) {
     @try {
         if (!TargetVisibleNow()) return;
-        UIViewController *vc = ISKeyWindowVisibleVC();
-        if (vc && [vc respondsToSelector:@selector(view)]) WalkViewTree(vc.view);
+        UIApplication *app = [UIApplication sharedApplication];
+        for (UIWindow *w in app.windows) {
+            UIViewController *vc = w.rootViewController;
+            while (vc && vc.presentedViewController) vc = vc.presentedViewController;
+            if (vc && [vc respondsToSelector:@selector(view)]) WalkViewTree(vc.view);
+        }
     } @catch (NSException *e) {}
 }
 
@@ -314,8 +309,6 @@ static void TranslateAlert(UIViewController *presentingVC, id alert) {
 #pragma mark - 钩子安装
 
 static void InstallUIHooks(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
     @try {
         Class lab = objc_getClass("UILabel");
         Method m1 = class_getInstanceMethod(lab, @selector(setText:));
@@ -384,7 +377,6 @@ static void InstallUIHooks(void) {
             }));
         }
     } @catch (NSException *e) {}
-    });
 }
 
 __attribute__((constructor))
