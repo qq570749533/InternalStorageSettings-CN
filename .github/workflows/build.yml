@@ -1,32 +1,33 @@
 name: Build InternalStorageSettings-CN
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
-  HOMEBREW_NO_AUTO_UPDATE: 1
-  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
   THEOS: ${{ github.workspace }}/theos
 
 jobs:
   build:
-    name: Build (roothide)
-    runs-on: macos-latest
+    name: Build (intel, 免 brew)
+    runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-
-      - name: Checkout Theos (RootHide)
+      - uses: actions/checkout@v4
+      - name: Setup Environment
+        run: |
+          echo "$THEOS/bin" >> "$GITHUB_PATH"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          echo "THEOS_IGNORE_PARALLEL_BUILDING_NOTICE=yes" >> "$HOME/.theosrc"
+      - name: Checkout Theos
         uses: actions/checkout@v4
         with:
           repository: roothide/theos
@@ -43,36 +44,66 @@ jobs:
             cp -R "$STAGE/headers/." "$THEOS/vendor/include/"
           fi
           touch "$THEOS/vendor/include/.git" "$THEOS/vendor/lib/.git"
-
-      - name: Install iOS SDK (iPhoneOS16.5)
+      - name: Install iOS SDK (iPhoneOS 16.5)
         run: |
           set -euo pipefail
           mkdir -p "$THEOS/sdks"
-          if [ -d "$THEOS/sdks/iPhoneOS16.5.sdk" ]; then
-            echo "iPhoneOS16.5.sdk already present"
-            exit 0
+          if [ ! -d "$THEOS/sdks/iPhoneOS16.5.sdk" ]; then
+            SDK_STAGE="$(mktemp -d)"
+            trap 'rm -rf "$SDK_STAGE"' EXIT
+            git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$SDK_STAGE/sdks"
+            git -C "$SDK_STAGE/sdks" sparse-checkout set iPhoneOS16.5.sdk
+            cp -R "$SDK_STAGE/sdks/iPhoneOS16.5.sdk" "$THEOS/sdks/"
           fi
-          STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$STAGE/sdks"
-          git -C "$STAGE/sdks" sparse-checkout set iPhoneOS16.5.sdk
-          cp -R "$STAGE/sdks/iPhoneOS16.5.sdk" "$THEOS/sdks/"
           ls -1 "$THEOS/sdks"
-
-      - name: Install Tools
-        run: brew install ldid dpkg xz
-
-      - name: Build Package
+      - name: 编译（codesign 代 ldid）
         run: |
-          echo "$THEOS/bin" >> "$GITHUB_PATH"
-          make package FINALPACKAGE=1 \
-              THEOS_PACKAGE_SCHEME=roothide \
-              THEOS_PLATFORM_DEB_COMPRESSION_TYPE=xz
-          echo "=== .deb files ==="
-          find ./packages -name "*.deb" -type f
-
-      - name: Upload Artifacts
+          set -euo pipefail
+          make clean FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide TARGET_CODESIGN=codesign "TARGET_CODESIGN_FLAGS=-f -s -" || true
+          make -j"$(sysctl -n hw.ncpu)" FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide TARGET_CODESIGN=codesign "TARGET_CODESIGN_FLAGS=-f -s -"
+      - name: 组装 staging 并重签
+        run: |
+          set -euo pipefail
+          DYLIB=$(find .theos/obj -name 'InternalStorageSettings_CN.dylib' | head -1)
+          [ -n "$DYLIB" ]
+          echo "DYLIB=$DYLIB"
+          lipo -info "$DYLIB"
+          mkdir -p build_pkg/Library/MobileSubstrate/DynamicLibraries
+          cp "$DYLIB" build_pkg/Library/MobileSubstrate/DynamicLibraries/
+          cp InternalStorageSettings_CN.plist build_pkg/Library/MobileSubstrate/DynamicLibraries/
+          codesign -f -s - --digest-algorithm sha256 -i InternalStorageSettings_CN.dylib build_pkg/Library/MobileSubstrate/DynamicLibraries/InternalStorageSettings_CN.dylib
+          codesign -dv --verbose=2 build_pkg/Library/MobileSubstrate/DynamicLibraries/InternalStorageSettings_CN.dylib 2>&1 | head -12
+      - name: 组装 deb（免 brew/dpkg，pack-deb.sh）
+        run: STAGE_DIR=build_pkg sh scripts/pack-deb.sh
+      - name: 解包复验
+        run: |
+          set -euo pipefail
+          DEB=$(ls packages/*.deb | head -1)
+          echo "DEB=$DEB"
+          ls -la packages/
+          python3 - "$DEB" <<'PY'
+          import sys, tarfile, io
+          data=open(sys.argv[1],'rb').read()
+          assert data[:8]==b'!<arch>\n', 'bad ar magic'
+          off=8; members={}
+          while off+60<=len(data):
+              hdr=data[off:off+60]; name=hdr[:16].decode().strip(); size=int(hdr[48:58])
+              members[name]=data[off+60:off+60+size]; off+=60+size+(size%2)
+          print('members',list(members))
+          assert members['debian-binary'].strip()==b'2.0'
+          ctl=tarfile.open(fileobj=io.BytesIO(members['control.tar.xz'])).extractfile('./control').read().decode()
+          print(ctl)
+          assert 'Version: 1.1.8' in ctl and 'iphoneos-arm64e' in ctl
+          names=tarfile.open(fileobj=io.BytesIO(members['data.tar.xz'])).getnames()
+          print(names)
+          assert any(n.endswith('InternalStorageSettings_CN.dylib') for n in names)
+          assert any(n.endswith('InternalStorageSettings_CN.plist') for n in names)
+          assert not any('var/jb' in n for n in names)
+          print('deb OK')
+          PY
+      - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
           name: InternalStorageSettings-CN-deb
-          path: ./packages/*.deb
+          path: packages/*.deb
           if-no-files-found: error
