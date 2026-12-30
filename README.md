@@ -1,4 +1,16 @@
-# InternalStorageSettings-CN
+# 内部存储设置
+
+内部存储设置：启用隐藏的 iPhone 储存空间设置并定向汉化（thin arm64e / RootHide）
+
+## 基本信息
+
+- 包名：`com.nathan.internalstoragesettings`
+- 当前版本：`1.1.7`
+- 架构：`iphoneos-arm64e`
+- 依赖：`mobilesubstrate (>= 0.9.5000)`
+- 构建：GitHub Actions，Intel 免 brew（macos-15-intel）
+
+## 详细说明
 
 InternalStorageSettings 的并入汉化版源码工程。目标进程：`com.apple.Preferences`（设置 → iPhone 储存空间）。
 本包版本：1.1.7；基线上游版本：1.1.5，作者署名：一个人的冬季。
